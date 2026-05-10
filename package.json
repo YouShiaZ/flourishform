@@ -9,7 +9,7 @@
     "lucide-react": "latest",
     "react": "latest",
     "react-dom": "latest",
-    "read-excel-file": "^9.0.9",
+    "read-excel-file": "^5.8.8",
     "vite": "latest"
   }
 }

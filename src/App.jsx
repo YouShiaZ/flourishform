@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import readXlsxFile from 'read-excel-file';
 import {
   AlertTriangle,
   BarChart3,
@@ -23,6 +24,7 @@ import {
 const STORAGE_KEY = 'flourish-evaluation-records';
 const BASELINE_STORAGE_KEY = 'flourish-baseline-data';
 const COMPARISON_STORAGE_KEY = 'flourish-comparison-results';
+const MAPPING_STORAGE_KEY = 'flourish-baseline-column-mapping';
 
 const improvementFields = [
   'الدخل',
@@ -81,18 +83,33 @@ const baselineFieldToImprovement = {
 };
 
 const baselineHeaders = {
-  familyName: ['اسم رب الأسرة', 'اسم رب الاسرة', 'اسم الأسرة', 'اسم الاسرة', 'رب الأسرة', 'family_name', 'family name'],
-  country: ['البلد', 'القرية', 'country', 'village'],
-  familyId: ['رقم الأسرة أو ID', 'رقم الأسرة', 'رقم الاسرة', 'id', 'ID', 'family_id'],
-  income: ['الدخل قبل المشروع', 'الدخل', 'income'],
-  housing: ['حالة السكن', 'السكن', 'housing'],
-  foodSecurity: ['الأمن الغذائي', 'الامن الغذائي', 'food security'],
+  familyName: ['اسم رب الأسرة', 'اسم رب الاسرة', 'اسم الأسرة', 'اسم الاسرة', 'اسم العائلة', 'رب الأسرة', 'رب الاسرة', 'اسم المستفيد', 'اسم الحالة', 'family_name', 'family name'],
+  country: ['البلد', 'القرية', 'المنطقة', 'المركز', 'محل الإقامة', 'محل الاقامة', 'country', 'village'],
+  familyId: ['رقم الأسرة أو ID', 'رقم الأسرة', 'رقم الاسرة', 'كود الأسرة', 'كود الاسرة', 'رقم الحالة', 'كود الحالة', 'id', 'ID', 'family_id'],
+  income: ['الدخل قبل المشروع', 'الدخل', 'الدخل الشهري', 'متوسط الدخل', 'دخل الأسرة', 'دخل الاسرة', 'income'],
+  housing: ['حالة السكن', 'السكن', 'نوع السكن', 'وضع السكن', 'housing'],
+  foodSecurity: ['الأمن الغذائي', 'الامن الغذائي', 'الغذاء', 'التغذية', 'حالة الغذاء', 'food security'],
   education: ['التعليم', 'education'],
-  health: ['الرعاية الصحية', 'الصحة', 'health'],
-  selfConfidence: ['الثقة بالنفس', 'confidence'],
-  relationships: ['العلاقات الاجتماعية', 'العلاقات', 'relationships'],
-  womenDecision: ['وضع المرأة في اتخاذ القرار', 'اتخاذ القرار', 'women decision']
+  health: ['الرعاية الصحية', 'الصحة', 'الحالة الصحية', 'الخدمات الصحية', 'health'],
+  selfConfidence: ['الثقة بالنفس', 'الثقة', 'قوة الشخصية', 'confidence'],
+  relationships: ['العلاقات الاجتماعية', 'العلاقات', 'الدعم الاجتماعي', 'العلاقات الأسرية', 'relationships'],
+  womenDecision: ['وضع المرأة في اتخاذ القرار', 'اتخاذ القرار', 'قرار المرأة', 'مشاركة المرأة', 'تمكين المرأة', 'women decision']
 };
+
+const mappingFieldOptions = [
+  { value: '', label: 'تجاهل هذا العمود' },
+  { value: 'familyName', label: 'اسم الأسرة' },
+  { value: 'country', label: 'البلد' },
+  { value: 'familyId', label: 'رقم الأسرة أو ID' },
+  { value: 'income', label: 'الدخل' },
+  { value: 'housing', label: 'السكن' },
+  { value: 'foodSecurity', label: 'الأمن الغذائي' },
+  { value: 'education', label: 'التعليم' },
+  { value: 'health', label: 'الصحة' },
+  { value: 'selfConfidence', label: 'الثقة بالنفس' },
+  { value: 'relationships', label: 'العلاقات الاجتماعية' },
+  { value: 'womenDecision', label: 'اتخاذ القرار' }
+];
 
 const emptyRecord = {
   visitDate: new Date().toISOString().slice(0, 10),
@@ -201,11 +218,26 @@ function App() {
   function importBaseline(recordsToImport) {
     const importedAt = new Date().toISOString();
     setBaselineRecords((current) => {
-      const existingKeys = new Set(current.map((item) => baselineKey(item)));
-      const cleanRecords = recordsToImport
-        .filter((item) => !existingKeys.has(baselineKey(item)))
-        .map((item) => ({ ...item, importedAt }));
-      return [...cleanRecords, ...current];
+      let next = [...current];
+      recordsToImport.forEach((item) => {
+        if (item.importAction === 'ignore') return;
+        const cleanItem = {
+          ...item,
+          id: item.importAction === 'create' ? crypto.randomUUID() : item.id,
+          importedAt
+        };
+        delete cleanItem.duplicateMatch;
+        delete cleanItem.duplicateStatus;
+        delete cleanItem.importAction;
+
+        const matchIndex = findBaselineDuplicateIndex(next, item);
+        if (item.importAction === 'update' && matchIndex >= 0) {
+          next = next.map((record, index) => index === matchIndex ? { ...record, ...cleanItem, id: record.id, updatedAt: importedAt } : record);
+          return;
+        }
+        next = [cleanItem, ...next];
+      });
+      return next;
     });
   }
 
@@ -443,7 +475,13 @@ function EvaluationForm({ initialRecord, onSave, onCancel }) {
 }
 
 function BaselineImportPage({ baselineRecords, onImport }) {
+  const savedMapping = useMemo(() => loadSavedMappingTemplate(), []);
   const [previewRows, setPreviewRows] = useState([]);
+  const [rawRows, setRawRows] = useState([]);
+  const [headers, setHeaders] = useState([]);
+  const [columnMapping, setColumnMapping] = useState(savedMapping);
+  const [mappingReport, setMappingReport] = useState([]);
+  const [validationSummary, setValidationSummary] = useState(null);
   const [errors, setErrors] = useState([]);
   const [fileName, setFileName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -455,30 +493,80 @@ function BaselineImportPage({ baselineRecords, onImport }) {
     setFileName(file.name);
     setErrors([]);
     setImportMessage('');
+    setPreviewRows([]);
+    setRawRows([]);
+    setHeaders([]);
+    setValidationSummary(null);
     setIsLoading(true);
     setProgress(20);
 
     try {
       const rows = await readSpreadsheetFile(file);
+      if (!rows.length) {
+        throw new Error('الملف غير صالح. لا توجد صفوف بيانات قابلة للقراءة.');
+      }
       setProgress(65);
-      const parsed = parseBaselineRows(rows, baselineRecords);
-      setPreviewRows(parsed.records);
-      setErrors(parsed.errors);
+      const detectedHeaders = extractHeaders(rows);
+      const mapping = buildSmartColumnMapping(detectedHeaders, savedMapping);
+      setRawRows(rows);
+      setHeaders(detectedHeaders);
+      setColumnMapping(mapping);
+      applyMapping(rows, mapping);
       setProgress(100);
     } catch (error) {
       setPreviewRows([]);
-      setErrors([error.message || 'تعذر قراءة الملف. تأكد من أن الملف بصيغة Excel أو CSV.']);
+      setRawRows([]);
+      setHeaders([]);
+      setErrors([formatUploadError(error)]);
       setProgress(0);
     } finally {
       setIsLoading(false);
     }
   }
 
+  function applyMapping(rows = rawRows, mapping = columnMapping) {
+    const parsed = parseBaselineRows(rows, baselineRecords, mapping);
+    setPreviewRows(parsed.records);
+    setErrors(parsed.errors);
+    setMappingReport(buildMappingReport(headers.length ? headers : extractHeaders(rows), mapping));
+    setValidationSummary(parsed.summary);
+  }
+
+  function updateMapping(header, field) {
+    const nextMapping = { ...columnMapping, [header]: field };
+    setColumnMapping(nextMapping);
+    applyMapping(rawRows, nextMapping);
+  }
+
+  function saveMappingTemplate() {
+    localStorage.setItem(MAPPING_STORAGE_KEY, JSON.stringify(columnMapping));
+    setImportMessage('تم حفظ خريطة الأعمدة لاستخدامها في الرفعات القادمة.');
+  }
+
+  function updateDuplicateAction(rowId, action) {
+    setPreviewRows((current) => {
+      const nextRows = current.map((row) => row.id === rowId ? { ...row, importAction: action } : row);
+      setValidationSummary((currentSummary) => currentSummary ? {
+        ...currentSummary,
+        ready: nextRows.filter((row) => !row.rowErrors.length && row.importAction !== 'ignore').length
+      } : currentSummary);
+      return nextRows;
+    });
+  }
+
   function importPreview() {
     if (!previewRows.length || errors.length) return;
-    onImport(previewRows);
-    setImportMessage(`تم استيراد ${previewRows.length} سجل بنجاح.`);
+    const actionableRows = previewRows.filter((row) => !row.rowErrors.length && row.importAction !== 'ignore');
+    onImport(actionableRows);
+    const importedCount = actionableRows.filter((row) => row.importAction !== 'update').length;
+    const updatedCount = actionableRows.filter((row) => row.importAction === 'update').length;
+    const ignoredCount = previewRows.filter((row) => row.importAction === 'ignore').length;
+    localStorage.setItem(MAPPING_STORAGE_KEY, JSON.stringify(columnMapping));
+    setImportMessage(`تم استيراد ${importedCount} سجل بنجاح، وتحديث ${updatedCount} سجل، وتجاهل ${ignoredCount} سجل.`);
     setPreviewRows([]);
+    setRawRows([]);
+    setHeaders([]);
+    setValidationSummary(null);
     setFileName('');
     setProgress(0);
   }
@@ -525,6 +613,15 @@ function BaselineImportPage({ baselineRecords, onImport }) {
         {fileName && <p className="muted">الملف المختار: {fileName}</p>}
       </section>
 
+      {(headers.length > 0 || validationSummary) && (
+        <section className="import-steps">
+          <div className="active"><span>1</span> قراءة الملف</div>
+          <div className={headers.length ? 'active' : ''}><span>2</span> ربط الأعمدة</div>
+          <div className={previewRows.length ? 'active' : ''}><span>3</span> مراجعة البيانات</div>
+          <div><span>4</span> الحفظ النهائي</div>
+        </section>
+      )}
+
       {errors.length > 0 && (
         <section className="card validation-card">
           <h3><AlertTriangle size={20} /> ملاحظات التحقق</h3>
@@ -539,18 +636,47 @@ function BaselineImportPage({ baselineRecords, onImport }) {
         </section>
       )}
 
+      {headers.length > 0 && (
+        <section className="card">
+          <div className="card-title">
+            <div>
+              <h3>ربط الأعمدة الذكي</h3>
+              <p>راجع الحقول التي تعرف عليها النظام، وحدد يدويًا أي عمود غير واضح.</p>
+            </div>
+            <button className="secondary" onClick={saveMappingTemplate}>
+              <CheckCircle2 size={19} />
+              حفظ خريطة الأعمدة
+            </button>
+          </div>
+          <ColumnMappingTable mappingReport={mappingReport} mapping={columnMapping} onChange={updateMapping} />
+        </section>
+      )}
+
+      {validationSummary && (
+        <section className="card import-summary">
+          <h3>تقرير التحقق قبل الاستيراد</h3>
+          <div>
+            <span>جاهز للاستيراد: <strong>{validationSummary.ready}</strong></span>
+            <span>سجلات مكررة محتملة: <strong>{validationSummary.duplicates}</strong></span>
+            <span>صفوف ناقصة البيانات: <strong>{validationSummary.missing}</strong></span>
+            <span>أعمدة غير مربوطة: <strong>{validationSummary.unmapped}</strong></span>
+          </div>
+        </section>
+      )}
+
       <section className="card">
         <div className="card-title">
           <div>
             <h3>معاينة البيانات قبل الحفظ</h3>
             <p>لن يتم حفظ البيانات إلا بعد مراجعة المعاينة والضغط على زر الاستيراد.</p>
           </div>
-          <button className="primary" onClick={importPreview} disabled={!previewRows.length || errors.length > 0}>
+          <button className="primary" onClick={importPreview} disabled={!previewRows.some((row) => !row.rowErrors.length && row.importAction !== 'ignore')}>
             <Upload size={19} />
             استيراد البيانات
           </button>
         </div>
         <BaselinePreviewTable rows={previewRows} />
+        <DuplicateReview rows={previewRows} onActionChange={updateDuplicateAction} />
       </section>
 
       <section className="card">
@@ -1022,6 +1148,54 @@ function BaselinePreviewTable({ rows }) {
   );
 }
 
+function ColumnMappingTable({ mappingReport, mapping, onChange }) {
+  if (!mappingReport.length) {
+    return <p className="muted">لا توجد أعمدة للربط حاليًا.</p>;
+  }
+
+  return (
+    <div className="mapping-grid">
+      {mappingReport.map((item) => (
+        <div key={item.header} className={item.status === 'manual' ? 'needs-mapping' : ''}>
+          <div>
+            <strong>{item.header}</strong>
+            <span>{item.status === 'auto' ? `تم التعرف تلقائيًا بنسبة ${item.confidence}%` : 'يحتاج اختيار يدوي'}</span>
+          </div>
+          <select value={mapping[item.header] || ''} onChange={(event) => onChange(item.header, event.target.value)}>
+            {mappingFieldOptions.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DuplicateReview({ rows, onActionChange }) {
+  const duplicates = rows.filter((row) => row.duplicateStatus);
+  if (!duplicates.length) return null;
+
+  return (
+    <div className="duplicate-review">
+      <h3>مراجعة السجلات المكررة المحتملة</h3>
+      {duplicates.map((row) => (
+        <div key={row.id}>
+          <p>
+            <strong>{row.familyName || 'أسرة غير مسجلة'}</strong>
+            <span>{row.duplicateStatus === 'certain' ? 'تطابق مؤكد' : 'تشابه محتمل'} مع سجل محفوظ: {row.duplicateMatch?.familyName || 'غير محدد'} - {row.duplicateMatch?.country || 'غير محدد'}</span>
+          </p>
+          <select value={row.importAction || 'ignore'} onChange={(event) => onActionChange(row.id, event.target.value)}>
+            <option value="update">تحديث السجل الحالي</option>
+            <option value="ignore">تجاهل</option>
+            <option value="create">إنشاء سجل جديد</option>
+          </select>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function BeforeAfterChart({ data }) {
   const visibleData = data.filter((item) => item.before > 0 || item.after > 0);
   if (!visibleData.length) {
@@ -1163,9 +1337,20 @@ async function readSpreadsheetFile(file) {
     return parseCsvText(await file.text());
   }
 
-  const readXlsxFile = (await import('read-excel-file/browser')).default;
-  const rows = await readXlsxFile(file);
+  const rows = await readXlsxFile(file).catch(() => {
+    throw new Error('فشل في قراءة ملف Excel');
+  });
   return rowsToObjects(rows);
+}
+
+function formatUploadError(error) {
+  const message = error?.message || '';
+  if (message.includes('صيغة الملف')) return message;
+  if (message.includes('فشل في قراءة ملف Excel')) return message;
+  if (message.includes('Invalid') || message.includes('corrupt')) {
+    return 'الملف غير صالح. يرجى التأكد من محتوى ملف Excel.';
+  }
+  return 'حدث خطأ أثناء رفع البيانات. يرجى المحاولة مرة أخرى بملف Excel صحيح.';
 }
 
 function rowsToObjects(rows) {
@@ -1212,45 +1397,136 @@ function parseCsvLine(line) {
   return values;
 }
 
-function parseBaselineRows(rows, existingRows) {
+function extractHeaders(rows) {
+  const headers = new Set();
+  rows.forEach((row) => {
+    Object.keys(row).forEach((header) => {
+      if (String(header).trim()) headers.add(String(header).trim());
+    });
+  });
+  return [...headers];
+}
+
+function loadSavedMappingTemplate() {
+  try {
+    return JSON.parse(localStorage.getItem(MAPPING_STORAGE_KEY) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+function buildSmartColumnMapping(headers, savedMapping = {}) {
+  const usedFields = new Set();
+  const mapping = {};
+  headers.forEach((header) => {
+    if (savedMapping[header] !== undefined && !usedFields.has(savedMapping[header])) {
+      mapping[header] = savedMapping[header];
+      if (savedMapping[header]) usedFields.add(savedMapping[header]);
+      return;
+    }
+
+    const match = findBestHeaderMatch(header, usedFields);
+    mapping[header] = match?.field || '';
+    if (match?.field) usedFields.add(match.field);
+  });
+  return mapping;
+}
+
+function buildMappingReport(headers, mapping) {
+  return headers.map((header) => {
+    const match = findBestHeaderMatch(header, new Set());
+    return {
+      header,
+      field: mapping[header] || '',
+      confidence: mapping[header] ? Math.max(match?.score || 75, 75) : 0,
+      status: mapping[header] ? 'auto' : 'manual'
+    };
+  });
+}
+
+function findBestHeaderMatch(header, usedFields) {
+  let best = null;
+  Object.entries(baselineHeaders).forEach(([field, aliases]) => {
+    if (usedFields.has(field)) return;
+    aliases.forEach((alias) => {
+      const score = headerSimilarity(header, alias);
+      if (!best || score > best.score) best = { field, score };
+    });
+  });
+  return best && best.score >= 64 ? best : null;
+}
+
+function headerSimilarity(a, b) {
+  const first = normalizeText(a);
+  const second = normalizeText(b);
+  if (!first || !second) return 0;
+  if (first === second) return 100;
+  if (first.includes(second) || second.includes(first)) return 88;
+  const firstWords = new Set(first.split(' '));
+  const secondWords = new Set(second.split(' '));
+  const common = [...firstWords].filter((word) => secondWords.has(word)).length;
+  const total = new Set([...firstWords, ...secondWords]).size;
+  const wordScore = total ? (common / total) * 78 : 0;
+  const distanceScore = (1 - levenshteinDistance(first, second) / Math.max(first.length, second.length)) * 70;
+  return Math.round(Math.max(wordScore, distanceScore));
+}
+
+function parseBaselineRows(rows, existingRows, columnMapping = {}) {
   const errors = [];
   const records = [];
-  const seenKeys = new Set(existingRows.map((row) => baselineKey(row)));
+  let missing = 0;
+  let duplicates = 0;
 
   rows.forEach((row, index) => {
-    const normalized = normalizeBaselineRow(row);
+    const normalized = normalizeBaselineRow(row, columnMapping);
     const rowNumber = index + 2;
+    const rowErrors = [];
 
     if (!normalized.familyName) {
-      errors.push(`الصف ${rowNumber}: اسم رب الأسرة مطلوب.`);
+      rowErrors.push(`الصف ${rowNumber}: اسم رب الأسرة مطلوب.`);
     }
     if (!normalized.country) {
-      errors.push(`الصف ${rowNumber}: البلد مطلوب.`);
+      rowErrors.push(`الصف ${rowNumber}: البلد مطلوب.`);
     }
 
-    const key = baselineKey(normalized);
-    if (key && seenKeys.has(key)) {
-      errors.push(`الصف ${rowNumber}: هذا السجل موجود مسبقًا ولن يتم استيراده مرة أخرى.`);
+    if (rowErrors.length) {
+      missing += 1;
+      errors.push(...rowErrors);
     }
 
-    seenKeys.add(key);
+    const duplicate = findBaselineDuplicate(existingRows, normalized);
+    if (duplicate) duplicates += 1;
+
     records.push({
       id: normalized.familyId || crypto.randomUUID(),
       familyId: normalized.familyId,
       familyName: normalized.familyName,
       country: normalized.country,
       baselineValues: normalized.baselineValues,
-      raw: row
+      raw: row,
+      duplicateMatch: duplicate?.record || null,
+      duplicateStatus: duplicate?.status || '',
+      importAction: duplicate ? 'ignore' : 'create',
+      rowErrors
     });
   });
 
-  return { records: errors.length ? [] : records, errors };
+  const unmapped = Object.values(columnMapping).filter((field) => !field).length;
+  return {
+    records,
+    errors,
+    summary: {
+      ready: records.filter((record) => !record.rowErrors.length && record.importAction !== 'ignore').length,
+      duplicates,
+      missing,
+      unmapped
+    }
+  };
 }
 
-function normalizeBaselineRow(row) {
+function normalizeBaselineRow(row, columnMapping = {}) {
   const pick = (field) => {
-    const aliases = baselineHeaders[field] || [];
-    const foundKey = Object.keys(row).find((key) => aliases.some((alias) => normalizeText(alias) === normalizeText(key)));
+    const foundKey = Object.keys(columnMapping).find((key) => columnMapping[key] === field);
     return foundKey ? String(row[foundKey]).trim() : '';
   };
 
@@ -1336,6 +1612,37 @@ function matchBaselineRecord(record, baselineRecords) {
     normalizeText(baseline.familyName) === normalizeText(record.householdHead) &&
     normalizeText(baseline.country) === normalizeText(record.country)
   );
+}
+
+function findBaselineDuplicate(existingRows, candidate) {
+  if (candidate.familyId) {
+    const byId = existingRows.find((row) => normalizeText(row.familyId) === normalizeText(candidate.familyId));
+    if (byId) return { record: byId, status: 'certain' };
+  }
+
+  const nameCountry = existingRows.find((row) =>
+    normalizeText(row.familyName) === normalizeText(candidate.familyName) &&
+    normalizeText(row.country) === normalizeText(candidate.country)
+  );
+  if (nameCountry) return { record: nameCountry, status: 'certain' };
+
+  const similar = existingRows
+    .map((row) => ({ row, score: familySimilarity(row, candidate) }))
+    .filter((item) => item.score >= 82)
+    .sort((a, b) => b.score - a.score)[0];
+
+  return similar ? { record: similar.row, status: 'possible' } : null;
+}
+
+function findBaselineDuplicateIndex(existingRows, candidate) {
+  const duplicate = findBaselineDuplicate(existingRows, candidate);
+  return duplicate ? existingRows.findIndex((row) => row.id === duplicate.record.id) : -1;
+}
+
+function familySimilarity(row, candidate) {
+  const nameScore = headerSimilarity(row.familyName, candidate.familyName);
+  const countryScore = normalizeText(row.country) && normalizeText(candidate.country) && normalizeText(row.country) === normalizeText(candidate.country) ? 15 : 0;
+  return Math.min(100, nameScore + countryScore);
 }
 
 function classifyImprovement(score) {
@@ -1430,6 +1737,23 @@ function normalizeText(value) {
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي')
     .replace(/\s+/g, ' ');
+}
+
+function levenshteinDistance(a, b) {
+  const matrix = Array.from({ length: a.length + 1 }, () => Array(b.length + 1).fill(0));
+  for (let i = 0; i <= a.length; i += 1) matrix[i][0] = i;
+  for (let j = 0; j <= b.length; j += 1) matrix[0][j] = j;
+  for (let i = 1; i <= a.length; i += 1) {
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      matrix[i][j] = Math.min(
+        matrix[i - 1][j] + 1,
+        matrix[i][j - 1] + 1,
+        matrix[i - 1][j - 1] + cost
+      );
+    }
+  }
+  return matrix[a.length][b.length];
 }
 
 function familyAverage(record) {

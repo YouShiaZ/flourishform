@@ -670,6 +670,145 @@ th {
   min-width: 1120px;
 }
 
+.import-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.import-steps div {
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  font-weight: 800;
+}
+
+.import-steps div.active {
+  color: var(--primary-dark);
+  border-color: #b9dcd7;
+  background: #eef8f6;
+}
+
+.import-steps span {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #e8edf3;
+}
+
+.import-steps .active span {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.mapping-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.mapping-grid > div {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcfe;
+  padding: 12px;
+  display: grid;
+  grid-template-columns: 1fr 220px;
+  gap: 12px;
+  align-items: center;
+}
+
+.mapping-grid > div.needs-mapping {
+  border-color: #e6b75c;
+  background: #fffaf0;
+}
+
+.mapping-grid strong,
+.mapping-grid span {
+  display: block;
+}
+
+.mapping-grid span {
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 4px;
+}
+
+.mapping-grid select,
+.duplicate-review select {
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--text);
+  padding: 8px 10px;
+}
+
+.import-summary div {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.import-summary span {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcfe;
+  padding: 12px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.import-summary strong {
+  color: var(--text);
+  font-size: 22px;
+  display: block;
+  margin-top: 4px;
+}
+
+.duplicate-review {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.duplicate-review h3 {
+  margin: 0;
+}
+
+.duplicate-review > div {
+  border: 1px solid #e6b75c;
+  border-radius: 8px;
+  background: #fffaf0;
+  padding: 12px;
+  display: grid;
+  grid-template-columns: 1fr 210px;
+  gap: 12px;
+  align-items: center;
+}
+
+.duplicate-review p {
+  margin: 0;
+}
+
+.duplicate-review span {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+
 .impact-section {
   display: grid;
   gap: 16px;
@@ -763,7 +902,15 @@ th {
   .metrics-grid,
   .impact-metrics,
   .charts-grid,
-  .insights-grid {
+  .insights-grid,
+  .import-steps,
+  .mapping-grid,
+  .import-summary div {
+    grid-template-columns: 1fr;
+  }
+
+  .mapping-grid > div,
+  .duplicate-review > div {
     grid-template-columns: 1fr;
   }
 
