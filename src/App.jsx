@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -8,14 +10,19 @@ import {
   Edit3,
   Eye,
   FileText,
+  FileSpreadsheet,
+  Link2,
   Plus,
   Printer,
   Search,
   Trash2,
+  Upload,
   X
 } from 'lucide-react';
 
 const STORAGE_KEY = 'flourish-evaluation-records';
+const BASELINE_STORAGE_KEY = 'flourish-baseline-data';
+const COMPARISON_STORAGE_KEY = 'flourish-comparison-results';
 
 const improvementFields = [
   'الدخل',
@@ -51,8 +58,45 @@ const countryOptions = [
   'ابوقرقاص'
 ];
 
+const baselineFieldLabels = {
+  income: 'الدخل',
+  housing: 'السكن',
+  foodSecurity: 'الأمن الغذائي',
+  education: 'التعليم',
+  health: 'الصحة',
+  selfConfidence: 'الثقة بالنفس',
+  relationships: 'العلاقات',
+  womenDecision: 'اتخاذ القرار'
+};
+
+const baselineFieldToImprovement = {
+  income: 'الدخل',
+  housing: 'السكن',
+  foodSecurity: 'الأمن الغذائي',
+  education: 'التعليم',
+  health: 'الصحة',
+  selfConfidence: 'الثقة بالنفس',
+  relationships: 'العلاقات',
+  womenDecision: 'اتخاذ القرار'
+};
+
+const baselineHeaders = {
+  familyName: ['اسم رب الأسرة', 'اسم رب الاسرة', 'اسم الأسرة', 'اسم الاسرة', 'رب الأسرة', 'family_name', 'family name'],
+  country: ['البلد', 'القرية', 'country', 'village'],
+  familyId: ['رقم الأسرة أو ID', 'رقم الأسرة', 'رقم الاسرة', 'id', 'ID', 'family_id'],
+  income: ['الدخل قبل المشروع', 'الدخل', 'income'],
+  housing: ['حالة السكن', 'السكن', 'housing'],
+  foodSecurity: ['الأمن الغذائي', 'الامن الغذائي', 'food security'],
+  education: ['التعليم', 'education'],
+  health: ['الرعاية الصحية', 'الصحة', 'health'],
+  selfConfidence: ['الثقة بالنفس', 'confidence'],
+  relationships: ['العلاقات الاجتماعية', 'العلاقات', 'relationships'],
+  womenDecision: ['وضع المرأة في اتخاذ القرار', 'اتخاذ القرار', 'women decision']
+};
+
 const emptyRecord = {
   visitDate: new Date().toISOString().slice(0, 10),
+  familyId: '',
   researcherName: '',
   householdHead: '',
   country: '',
@@ -93,6 +137,8 @@ const steps = [
 
 function App() {
   const [records, setRecords] = useState([]);
+  const [baselineRecords, setBaselineRecords] = useState([]);
+  const [comparisonResults, setComparisonResults] = useState([]);
   const [view, setView] = useState('dashboard');
   const [editingId, setEditingId] = useState(null);
   const [selectedRecord, setSelectedRecord] = useState(null);
@@ -102,27 +148,65 @@ function App() {
     if (saved) {
       setRecords(JSON.parse(saved));
     }
+    const savedBaseline = localStorage.getItem(BASELINE_STORAGE_KEY);
+    if (savedBaseline) {
+      setBaselineRecords(JSON.parse(savedBaseline));
+    }
+    const savedComparisons = localStorage.getItem(COMPARISON_STORAGE_KEY);
+    if (savedComparisons) {
+      setComparisonResults(JSON.parse(savedComparisons));
+    }
   }, []);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
   }, [records]);
 
+  useEffect(() => {
+    localStorage.setItem(BASELINE_STORAGE_KEY, JSON.stringify(baselineRecords));
+  }, [baselineRecords]);
+
+  useEffect(() => {
+    localStorage.setItem(COMPARISON_STORAGE_KEY, JSON.stringify(comparisonResults));
+  }, [comparisonResults]);
+
   function saveRecord(record) {
+    const recordId = editingId || crypto.randomUUID();
+    const comparisonResult = buildComparisonResult({ ...record, id: recordId }, baselineRecords);
+    const nextRecord = {
+      ...record,
+      id: recordId,
+      baselineId: comparisonResult?.baseline_id || '',
+      comparisonResult,
+      updatedAt: new Date().toISOString()
+    };
+
     if (editingId) {
       setRecords((current) =>
         current.map((item) =>
-          item.id === editingId ? { ...record, id: editingId, updatedAt: new Date().toISOString() } : item
+          item.id === editingId ? nextRecord : item
         )
       );
     } else {
       setRecords((current) => [
-        { ...record, id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+        { ...nextRecord, createdAt: new Date().toISOString() },
         ...current
       ]);
     }
+    setComparisonResults((current) => upsertComparisonResult(current, comparisonResult));
     setEditingId(null);
     setView('records');
+  }
+
+  function importBaseline(recordsToImport) {
+    const importedAt = new Date().toISOString();
+    setBaselineRecords((current) => {
+      const existingKeys = new Set(current.map((item) => baselineKey(item)));
+      const cleanRecords = recordsToImport
+        .filter((item) => !existingKeys.has(baselineKey(item)))
+        .map((item) => ({ ...item, importedAt }));
+      return [...cleanRecords, ...current];
+    });
   }
 
   function startNewRecord() {
@@ -160,6 +244,10 @@ function App() {
             <ClipboardList size={19} />
             الحالات
           </button>
+          <button className={view === 'baseline' ? 'active' : ''} onClick={() => setView('baseline')}>
+            <Upload size={19} />
+            رفع البيانات الأساسية
+          </button>
           <button className="primary" onClick={startNewRecord}>
             <Plus size={20} />
             إضافة حالة جديدة
@@ -167,9 +255,12 @@ function App() {
         </nav>
       </header>
 
-      {view === 'dashboard' && <Dashboard records={records} onOpen={setSelectedRecord} onGoRecords={() => setView('records')} />}
+      {view === 'dashboard' && <Dashboard records={records} baselineRecords={baselineRecords} comparisonResults={comparisonResults} onOpen={setSelectedRecord} onGoRecords={() => setView('records')} />}
       {view === 'records' && (
         <RecordsView records={records} onNew={startNewRecord} onEdit={editRecord} onDelete={deleteRecord} onOpen={setSelectedRecord} />
+      )}
+      {view === 'baseline' && (
+        <BaselineImportPage baselineRecords={baselineRecords} onImport={importBaseline} />
       )}
       {view === 'form' && (
         <EvaluationForm
@@ -245,6 +336,7 @@ function EvaluationForm({ initialRecord, onSave, onCancel }) {
         <section className="card accent-blue">
           <div className="form-grid">
             <Input label="تاريخ الزيارة" type="date" value={record.visitDate} onChange={(value) => update('visitDate', value)} required />
+            <Input label="رقم الأسرة أو ID" value={record.familyId} onChange={(value) => update('familyId', value)} placeholder="اختياري للمطابقة مع البيانات الأساسية" />
             <Input label="اسم الباحث" value={record.researcherName} onChange={(value) => update('researcherName', value)} placeholder="اكتب اسم الباحث" required />
             <Input label="اسم رب الأسرة" value={record.householdHead} onChange={(value) => update('householdHead', value)} placeholder="اكتب اسم رب الأسرة" required />
             <Select label="البلد" value={record.country} options={countryOptions} emptyLabel="اختر البلد" onChange={(value) => update('country', value)} required />
@@ -350,10 +442,138 @@ function EvaluationForm({ initialRecord, onSave, onCancel }) {
   );
 }
 
-function Dashboard({ records, onOpen, onGoRecords }) {
+function BaselineImportPage({ baselineRecords, onImport }) {
+  const [previewRows, setPreviewRows] = useState([]);
+  const [errors, setErrors] = useState([]);
+  const [fileName, setFileName] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [importMessage, setImportMessage] = useState('');
+
+  async function handleFile(file) {
+    if (!file) return;
+    setFileName(file.name);
+    setErrors([]);
+    setImportMessage('');
+    setIsLoading(true);
+    setProgress(20);
+
+    try {
+      const rows = await readSpreadsheetFile(file);
+      setProgress(65);
+      const parsed = parseBaselineRows(rows, baselineRecords);
+      setPreviewRows(parsed.records);
+      setErrors(parsed.errors);
+      setProgress(100);
+    } catch (error) {
+      setPreviewRows([]);
+      setErrors([error.message || 'تعذر قراءة الملف. تأكد من أن الملف بصيغة Excel أو CSV.']);
+      setProgress(0);
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  function importPreview() {
+    if (!previewRows.length || errors.length) return;
+    onImport(previewRows);
+    setImportMessage(`تم استيراد ${previewRows.length} سجل بنجاح.`);
+    setPreviewRows([]);
+    setFileName('');
+    setProgress(0);
+  }
+
+  return (
+    <div className="baseline-page">
+      <section className="card">
+        <div className="card-title">
+          <div>
+            <p className="eyebrow">Baseline Data</p>
+            <h2>رفع البيانات الأساسية</h2>
+            <p>ارفع ملف Excel أو CSV لمعاينة بيانات الأسر قبل المشروع وربطها تلقائيًا بالتقييمات الجديدة.</p>
+          </div>
+          <button className="secondary" onClick={() => exportBaselineTemplate()}>
+            <Download size={19} />
+            تحميل قالب Excel
+          </button>
+        </div>
+
+        <label
+          className="upload-zone"
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            handleFile(event.dataTransfer.files?.[0]);
+          }}
+        >
+          <input
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            onChange={(event) => handleFile(event.target.files?.[0])}
+          />
+          <FileSpreadsheet size={42} />
+          <strong>اسحب ملف Excel هنا أو اضغط للاختيار</strong>
+          <span>الصيغ المدعومة: .xlsx / .xls / .csv</span>
+        </label>
+
+        {(isLoading || progress > 0) && (
+          <div className="progress-wrap" aria-label="تقدم رفع الملف">
+            <div style={{ width: `${progress}%` }} />
+          </div>
+        )}
+
+        {fileName && <p className="muted">الملف المختار: {fileName}</p>}
+      </section>
+
+      {errors.length > 0 && (
+        <section className="card validation-card">
+          <h3><AlertTriangle size={20} /> ملاحظات التحقق</h3>
+          {errors.map((error) => <p key={error}>{error}</p>)}
+        </section>
+      )}
+
+      {importMessage && (
+        <section className="card success-card">
+          <h3><CheckCircle2 size={20} /> تم الحفظ</h3>
+          <p>{importMessage}</p>
+        </section>
+      )}
+
+      <section className="card">
+        <div className="card-title">
+          <div>
+            <h3>معاينة البيانات قبل الحفظ</h3>
+            <p>لن يتم حفظ البيانات إلا بعد مراجعة المعاينة والضغط على زر الاستيراد.</p>
+          </div>
+          <button className="primary" onClick={importPreview} disabled={!previewRows.length || errors.length > 0}>
+            <Upload size={19} />
+            استيراد البيانات
+          </button>
+        </div>
+        <BaselinePreviewTable rows={previewRows} />
+      </section>
+
+      <section className="card">
+        <div className="card-title">
+          <div>
+            <h3>البيانات الأساسية المحفوظة</h3>
+            <p>إجمالي السجلات المحفوظة: {baselineRecords.length}</p>
+          </div>
+          <button className="secondary" onClick={() => exportBaselineData(baselineRecords)} disabled={!baselineRecords.length}>
+            <Download size={19} />
+            تصدير البيانات الأساسية
+          </button>
+        </div>
+        <BaselinePreviewTable rows={baselineRecords.slice(0, 30)} />
+      </section>
+    </div>
+  );
+}
+
+function Dashboard({ records, baselineRecords, comparisonResults, onOpen, onGoRecords }) {
   const [filters, setFilters] = useState({ researcher: '', country: '', fromDate: '', toDate: '', graduation: '' });
   const filtered = useFilteredRecords(records, filters);
-  const analytics = useAnalytics(filtered);
+  const analytics = useAnalytics(filtered, baselineRecords, comparisonResults);
   const allResearchers = [...new Set(records.map((record) => record.researcherName).filter(Boolean))];
 
   return (
@@ -407,6 +627,48 @@ function Dashboard({ records, onOpen, onGoRecords }) {
         <InsightCard title="أضعف المجالات" items={analytics.weakFields} />
         <FamilyList title="أسر تحتاج تدخل" records={analytics.needsSupport} onOpen={onOpen} />
         <FamilyList title="أسر ناجحة" records={analytics.successFamilies} onOpen={onOpen} />
+      </section>
+
+      <section className="card impact-section">
+        <div className="card-title">
+          <div>
+            <p className="eyebrow">Baseline vs Endline</p>
+            <h2>تحليل الأثر</h2>
+            <p>مقارنة الوضع قبل المشروع مع التقييم الحالي للأسر المرتبطة ببيانات أساسية.</p>
+          </div>
+          <div className="report-actions">
+            <button className="secondary" onClick={() => exportImpactExcel(analytics)}>
+              <Download size={19} />
+              تصدير نتائج الأثر
+            </button>
+            <button className="secondary" onClick={() => printProjectImpactReport(analytics)}>
+              <Printer size={19} />
+              تقرير المشروع
+            </button>
+          </div>
+        </div>
+        <section className="metrics-grid impact-metrics">
+          <Metric title="أسر مرتبطة بالبيانات الأساسية" value={analytics.impact.linkedCount} />
+          <Metric title="متوسط التحسن العام" value={`${analytics.impact.averageImprovement}%`} />
+          <Metric title="أعلى بلد في التحسن" value={analytics.impact.bestCountry || 'لا يوجد'} />
+          <Metric title="أقل بلد في التحسن" value={analytics.impact.weakestCountry || 'لا يوجد'} />
+          <Metric title="أسر متعثرة" value={analytics.impact.strugglingCount} />
+          <Metric title="أسر ناجحة" value={analytics.impact.successCount} />
+        </section>
+        <section className="charts-grid">
+          <div className="inner-panel">
+            <h3>قبل / بعد حسب المؤشر</h3>
+            <BeforeAfterChart data={analytics.impact.beforeAfterFields} />
+          </div>
+          <div className="inner-panel">
+            <h3>مقارنة الأثر بين القرى</h3>
+            <ImpactCountryChart data={analytics.impact.countryImpact} />
+          </div>
+        </section>
+        <section className="insights-grid">
+          <InsightList title="تحليلات ذكية" items={analytics.impact.smartInsights} />
+          <ComparisonFamilies title="الأسر المرتبطة ببيانات Baseline" items={analytics.impact.comparisons} onOpen={onOpen} />
+        </section>
       </section>
 
       {records.length === 0 && (
@@ -497,6 +759,10 @@ function RecordDetails({ record, onClose, onEdit, onDelete }) {
             <Printer size={18} />
             طباعة التقرير
           </button>
+          <button className="secondary" onClick={() => printFamilyImpactReport(record)} disabled={!record.comparisonResult}>
+            <Link2 size={18} />
+            تقرير الأثر
+          </button>
           <button className="secondary" onClick={() => onEdit(record)}>
             <Edit3 size={18} />
             تعديل
@@ -520,6 +786,15 @@ function RecordDetails({ record, onClose, onEdit, onDelete }) {
           ['تحول المؤشرات', record.redIndicatorsChanged]
         ]} />
         <DetailSection title="قياس التغيير" rows={improvementFields.map((field) => [field, record.improvements?.[field]])} />
+        {record.comparisonResult && (
+          <DetailSection title="مقارنة البيانات الأساسية" rows={[
+            ['حالة الربط', 'مرتبط ببيانات أساسية'],
+            ['نسبة التحسن العامة', `${record.comparisonResult.improvement_score}%`],
+            ['تصنيف الحالة', record.comparisonResult.success_level],
+            ['أقوى المجالات', record.comparisonResult.insights?.bestFields?.join('، ')],
+            ['أضعف المجالات', record.comparisonResult.insights?.weakFields?.join('، ')]
+          ]} />
+        )}
         <DetailSection title="الاستدامة والتقييم" rows={[
           ['خطة المستقبل', record.futurePlan],
           ['مواجهة أزمة مالية', record.financialCrisis],
@@ -714,6 +989,108 @@ function CountryStatsTable({ data }) {
   );
 }
 
+function BaselinePreviewTable({ rows }) {
+  if (!rows.length) {
+    return <p className="muted">لا توجد بيانات للمعاينة حاليًا.</p>;
+  }
+
+  return (
+    <div className="table-wrap preview-table">
+      <table>
+        <thead>
+          <tr>
+            <th>رقم الأسرة أو ID</th>
+            <th>اسم رب الأسرة</th>
+            <th>البلد</th>
+            {Object.values(baselineFieldLabels).map((label) => <th key={label}>{label}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.id || baselineKey(row)}>
+              <td>{row.familyId || 'غير مسجل'}</td>
+              <td>{row.familyName || 'غير مسجل'}</td>
+              <td>{row.country || 'غير مسجل'}</td>
+              {Object.keys(baselineFieldLabels).map((field) => (
+                <td key={field}>{row.baselineValues?.[field]?.raw || 'غير مسجل'}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function BeforeAfterChart({ data }) {
+  const visibleData = data.filter((item) => item.before > 0 || item.after > 0);
+  if (!visibleData.length) {
+    return <p className="muted">لا توجد بيانات مرتبطة كافية لعرض مقارنة قبل وبعد.</p>;
+  }
+
+  return (
+    <div className="before-after-chart">
+      {visibleData.map((item) => (
+        <div className="before-after-row" key={item.label}>
+          <span>{item.label}</span>
+          <div>
+            <i className="before" style={{ width: `${(item.before / 3) * 100}%` }} />
+            <i className="after" style={{ width: `${(item.after / 3) * 100}%` }} />
+          </div>
+          <b>{item.deltaPercent}%</b>
+        </div>
+      ))}
+      <div className="chart-key">
+        <span><i className="before" /> قبل المشروع</span>
+        <span><i className="after" /> التقييم الحالي</span>
+      </div>
+    </div>
+  );
+}
+
+function ImpactCountryChart({ data }) {
+  const visibleData = data.filter((item) => item.count > 0);
+  if (!visibleData.length) {
+    return <p className="muted">لا توجد قرى مرتبطة ببيانات أساسية حتى الآن.</p>;
+  }
+
+  return (
+    <div className="bar-chart country-chart">
+      {visibleData.map((item) => (
+        <div className="bar-row" key={item.country}>
+          <span>{item.country}</span>
+          <div><i style={{ width: `${Math.max(0, item.averageImprovement)}%` }} /></div>
+          <b>{item.averageImprovement}%</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function InsightList({ title, items }) {
+  return (
+    <div className="inner-panel insight-card">
+      <h3>{title}</h3>
+      {items.length ? items.map((item) => <p key={item}>{item}</p>) : <p className="muted">لا توجد بيانات كافية للتحليل الذكي.</p>}
+    </div>
+  );
+}
+
+function ComparisonFamilies({ title, items, onOpen }) {
+  return (
+    <div className="inner-panel insight-card">
+      <h3>{title}</h3>
+      {items.length ? items.slice(0, 6).map((item) => (
+        <button key={item.response_id} className="family-link" onClick={() => onOpen(item.record)}>
+          <Link2 size={17} />
+          <span>{item.record.householdHead || 'أسرة غير مسجلة'}</span>
+          <b>{item.improvement_score}%</b>
+        </button>
+      )) : <p className="muted">لا توجد استمارات مرتبطة حاليًا.</p>}
+    </div>
+  );
+}
+
 function useFilteredRecords(records, filters) {
   return useMemo(() => records.filter((record) => {
     const afterFrom = !filters.fromDate || record.visitDate >= filters.fromDate;
@@ -725,7 +1102,7 @@ function useFilteredRecords(records, filters) {
   }), [records, filters]);
 }
 
-function useAnalytics(records) {
+function useAnalytics(records, baselineRecords = [], comparisonResults = []) {
   return useMemo(() => {
     const total = records.length;
     const successful = records.filter((record) => record.graduationStatus === 'تخرج ناجح').length;
@@ -756,6 +1133,7 @@ function useAnalytics(records) {
     });
     const needsSupport = familiesAverage.filter((item) => item.average < 1.5 || item.record.graduationStatus === 'لم ينجح').sort((a, b) => a.average - b.average).map((item) => item.record);
     const successFamilies = familiesAverage.filter((item) => item.average >= 2.5 || item.record.graduationStatus === 'تخرج ناجح').sort((a, b) => b.average - a.average).map((item) => item.record);
+    const impact = buildImpactAnalytics(records, baselineRecords, comparisonResults);
 
     return {
       total,
@@ -769,9 +1147,289 @@ function useAnalytics(records) {
       bestFields: orderedFields.slice(0, 3),
       weakFields: orderedFields.slice(-3).reverse(),
       needsSupport,
-      successFamilies
+      successFamilies,
+      impact
     };
-  }, [records]);
+  }, [records, baselineRecords, comparisonResults]);
+}
+
+async function readSpreadsheetFile(file) {
+  const extension = file.name.split('.').pop()?.toLowerCase();
+  if (!['xlsx', 'xls', 'csv'].includes(extension)) {
+    throw new Error('صيغة الملف غير مدعومة. يرجى رفع ملف Excel أو CSV فقط.');
+  }
+
+  if (extension === 'csv') {
+    return parseCsvText(await file.text());
+  }
+
+  const readXlsxFile = (await import('read-excel-file/browser')).default;
+  const rows = await readXlsxFile(file);
+  return rowsToObjects(rows);
+}
+
+function rowsToObjects(rows) {
+  if (!rows.length) return [];
+  const headers = rows[0].map((header) => String(header || '').trim());
+  return rows.slice(1).filter((row) => row.some((cell) => String(cell || '').trim())).map((row) => {
+    const item = {};
+    headers.forEach((header, index) => {
+      item[header] = row[index] ?? '';
+    });
+    return item;
+  });
+}
+
+function parseCsvText(text) {
+  const rows = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .filter((line) => line.trim())
+    .map(parseCsvLine);
+  return rowsToObjects(rows);
+}
+
+function parseCsvLine(line) {
+  const values = [];
+  let current = '';
+  let inQuotes = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    const next = line[index + 1];
+    if (char === '"' && inQuotes && next === '"') {
+      current += '"';
+      index += 1;
+    } else if (char === '"') {
+      inQuotes = !inQuotes;
+    } else if (char === ',' && !inQuotes) {
+      values.push(current.trim());
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  values.push(current.trim());
+  return values;
+}
+
+function parseBaselineRows(rows, existingRows) {
+  const errors = [];
+  const records = [];
+  const seenKeys = new Set(existingRows.map((row) => baselineKey(row)));
+
+  rows.forEach((row, index) => {
+    const normalized = normalizeBaselineRow(row);
+    const rowNumber = index + 2;
+
+    if (!normalized.familyName) {
+      errors.push(`الصف ${rowNumber}: اسم رب الأسرة مطلوب.`);
+    }
+    if (!normalized.country) {
+      errors.push(`الصف ${rowNumber}: البلد مطلوب.`);
+    }
+
+    const key = baselineKey(normalized);
+    if (key && seenKeys.has(key)) {
+      errors.push(`الصف ${rowNumber}: هذا السجل موجود مسبقًا ولن يتم استيراده مرة أخرى.`);
+    }
+
+    seenKeys.add(key);
+    records.push({
+      id: normalized.familyId || crypto.randomUUID(),
+      familyId: normalized.familyId,
+      familyName: normalized.familyName,
+      country: normalized.country,
+      baselineValues: normalized.baselineValues,
+      raw: row
+    });
+  });
+
+  return { records: errors.length ? [] : records, errors };
+}
+
+function normalizeBaselineRow(row) {
+  const pick = (field) => {
+    const aliases = baselineHeaders[field] || [];
+    const foundKey = Object.keys(row).find((key) => aliases.some((alias) => normalizeText(alias) === normalizeText(key)));
+    return foundKey ? String(row[foundKey]).trim() : '';
+  };
+
+  const baselineValues = Object.fromEntries(Object.keys(baselineFieldLabels).map((field) => {
+    const raw = pick(field);
+    return [field, { raw, score: baselineValueToScore(raw) }];
+  }));
+
+  return {
+    familyId: pick('familyId'),
+    familyName: pick('familyName'),
+    country: normalizeCountry(pick('country')),
+    baselineValues
+  };
+}
+
+function normalizeCountry(value) {
+  const normalized = normalizeText(value);
+  return countryOptions.find((country) => normalizeText(country) === normalized) || value;
+}
+
+function baselineValueToScore(value) {
+  const numeric = Number(value);
+  if (Number.isFinite(numeric)) {
+    if (numeric > 3) return Math.max(0, Math.min(3, numeric / 100 * 3));
+    return Math.max(0, Math.min(3, numeric));
+  }
+
+  const text = normalizeText(value);
+  if (!text) return undefined;
+  if (/(ممتاز|جيد جدا|مرتفع|امن|مستقر|قوي|نعم|منتظم)/.test(text)) return 3;
+  if (/(جيد|متوسط|مقبول|جزئي|احيانا)/.test(text)) return 2;
+  if (/(ضعيف|منخفض|غير كاف|قليل|لا يوجد تحسن)/.test(text)) return 1;
+  if (/(سيئ|اسوا|اسوأ|لا|معدوم|خطر|حرج)/.test(text)) return 0;
+  return 1.5;
+}
+
+function buildComparisonResult(record, baselineRecords) {
+  const baseline = matchBaselineRecord(record, baselineRecords);
+  if (!baseline) return null;
+
+  const fieldComparisons = Object.entries(baselineFieldToImprovement).map(([baselineField, improvementField]) => {
+    const before = baseline.baselineValues?.[baselineField]?.score;
+    const after = scoreMap[record.improvements?.[improvementField]];
+    const delta = before !== undefined && after !== undefined ? after - before : undefined;
+    return {
+      field: baselineFieldLabels[baselineField],
+      before,
+      after,
+      delta,
+      improvementPercent: delta === undefined ? 0 : Math.round((delta / 3) * 100)
+    };
+  });
+
+  const comparable = fieldComparisons.filter((item) => item.delta !== undefined);
+  const averageDelta = comparable.length ? comparable.reduce((sum, item) => sum + item.delta, 0) / comparable.length : 0;
+  const improvementScore = Math.round((averageDelta / 3) * 100);
+  const ordered = [...comparable].sort((a, b) => b.delta - a.delta);
+  const declining = comparable.filter((item) => item.delta < 0).map((item) => item.field);
+
+  return {
+    response_id: record.id,
+    baseline_id: baseline.id,
+    improvement_score: improvementScore,
+    success_level: classifyImprovement(improvementScore),
+    fieldComparisons,
+    insights: {
+      bestFields: ordered.filter((item) => item.delta > 0).slice(0, 3).map((item) => item.field),
+      weakFields: ordered.slice(-3).map((item) => item.field).reverse(),
+      decliningFields: declining
+    },
+    createdAt: new Date().toISOString()
+  };
+}
+
+function matchBaselineRecord(record, baselineRecords) {
+  if (record.familyId) {
+    const byId = baselineRecords.find((baseline) => normalizeText(baseline.familyId) === normalizeText(record.familyId));
+    if (byId) return byId;
+  }
+
+  return baselineRecords.find((baseline) =>
+    normalizeText(baseline.familyName) === normalizeText(record.householdHead) &&
+    normalizeText(baseline.country) === normalizeText(record.country)
+  );
+}
+
+function classifyImprovement(score) {
+  if (score >= 45) return 'تحسن كبير';
+  if (score >= 25) return 'تحسن متوسط';
+  if (score >= 5) return 'تحسن بسيط';
+  if (score >= -5) return 'لم يتحسن';
+  return 'تراجع';
+}
+
+function buildImpactAnalytics(records, baselineRecords, comparisonResults) {
+  const comparisons = records
+    .map((record) => record.comparisonResult || comparisonResults.find((item) => item.response_id === record.id) || buildComparisonResult(record, baselineRecords))
+    .filter(Boolean)
+    .map((comparison) => ({ ...comparison, record: records.find((record) => record.id === comparison.response_id) }));
+  const linkedCount = comparisons.length;
+  const averageImprovement = linkedCount ? Math.round(comparisons.reduce((sum, item) => sum + item.improvement_score, 0) / linkedCount) : 0;
+  const successCount = comparisons.filter((item) => ['تحسن كبير', 'تحسن متوسط'].includes(item.success_level)).length;
+  const strugglingCount = comparisons.filter((item) => ['لم يتحسن', 'تراجع'].includes(item.success_level)).length;
+
+  const beforeAfterFields = Object.values(baselineFieldLabels).map((label) => {
+    const values = comparisons.flatMap((comparison) => comparison.fieldComparisons.filter((item) => item.field === label));
+    const before = values.length ? values.reduce((sum, item) => sum + (item.before || 0), 0) / values.length : 0;
+    const after = values.length ? values.reduce((sum, item) => sum + (item.after || 0), 0) / values.length : 0;
+    return { label, before, after, deltaPercent: Math.round(((after - before) / 3) * 100) };
+  });
+
+  const countryImpact = countryOptions.map((country) => {
+    const countryComparisons = comparisons.filter((item) => item.record?.country === country);
+    const average = countryComparisons.length
+      ? Math.round(countryComparisons.reduce((sum, item) => sum + item.improvement_score, 0) / countryComparisons.length)
+      : 0;
+    return { country, count: countryComparisons.length, averageImprovement: average };
+  });
+  const orderedCountries = countryImpact.filter((item) => item.count > 0).sort((a, b) => b.averageImprovement - a.averageImprovement);
+
+  return {
+    linkedCount,
+    averageImprovement,
+    bestCountry: orderedCountries[0]?.country || '',
+    weakestCountry: orderedCountries[orderedCountries.length - 1]?.country || '',
+    strugglingCount,
+    successCount,
+    beforeAfterFields,
+    countryImpact,
+    comparisons,
+    smartInsights: buildSmartInsights(comparisons, countryImpact)
+  };
+}
+
+function buildSmartInsights(comparisons, countryImpact) {
+  if (!comparisons.length) return [];
+  const fieldDeltas = new Map();
+  comparisons.forEach((comparison) => {
+    comparison.fieldComparisons.forEach((field) => {
+      const current = fieldDeltas.get(field.field) || [];
+      current.push(field.delta || 0);
+      fieldDeltas.set(field.field, current);
+    });
+  });
+  const fieldAverages = [...fieldDeltas.entries()].map(([field, values]) => ({
+    field,
+    average: values.reduce((sum, value) => sum + value, 0) / values.length
+  })).sort((a, b) => b.average - a.average);
+  const needyCountries = countryImpact.filter((item) => item.count > 0).sort((a, b) => a.averageImprovement - b.averageImprovement);
+
+  return [
+    `أكثر نقطة إيجابية متكررة: ${fieldAverages[0]?.field || 'غير محدد'}.`,
+    `أكثر مجال يحتاج تدخل: ${fieldAverages[fieldAverages.length - 1]?.field || 'غير محدد'}.`,
+    `القرى الأكثر احتياجًا: ${needyCountries.slice(0, 3).map((item) => item.country).join('، ') || 'غير محدد'}.`,
+    `أفضل النتائج المحققة: ${comparisons.filter((item) => item.success_level === 'تحسن كبير').length} أسرة وصلت إلى تحسن كبير.`,
+    `الأسر المتعثرة: ${comparisons.filter((item) => item.success_level === 'تراجع' || item.success_level === 'لم يتحسن').length} أسرة تحتاج متابعة قريبة.`
+  ];
+}
+
+function upsertComparisonResult(current, comparisonResult) {
+  if (!comparisonResult) return current;
+  const withoutOld = current.filter((item) => item.response_id !== comparisonResult.response_id);
+  return [comparisonResult, ...withoutOld];
+}
+
+function baselineKey(row) {
+  if (row.familyId) return `id:${normalizeText(row.familyId)}`;
+  return `name:${normalizeText(row.familyName)}|country:${normalizeText(row.country)}`;
+}
+
+function normalizeText(value) {
+  return String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ');
 }
 
 function familyAverage(record) {
@@ -800,6 +1458,46 @@ function exportToExcel(records) {
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
   link.download = 'تقرير-فلورش.csv';
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+function exportBaselineTemplate() {
+  const headers = ['اسم رب الأسرة', 'البلد', 'رقم الأسرة أو ID', 'الدخل قبل المشروع', 'حالة السكن', 'الأمن الغذائي', 'التعليم', 'الرعاية الصحية', 'الثقة بالنفس', 'العلاقات الاجتماعية', 'وضع المرأة في اتخاذ القرار', 'أي مؤشرات أخرى مرتبطة بالمشروع'];
+  downloadCsv('قالب-البيانات-الأساسية.csv', [headers]);
+}
+
+function exportBaselineData(records) {
+  const headers = ['رقم الأسرة أو ID', 'اسم رب الأسرة', 'البلد', ...Object.values(baselineFieldLabels)];
+  const rows = records.map((record) => [
+    record.familyId,
+    record.familyName,
+    record.country,
+    ...Object.keys(baselineFieldLabels).map((field) => record.baselineValues?.[field]?.raw || '')
+  ]);
+  downloadCsv('البيانات-الأساسية.csv', [headers, ...rows]);
+}
+
+function exportImpactExcel(analytics) {
+  const headers = ['اسم رب الأسرة', 'البلد', 'نسبة التحسن', 'تصنيف الحالة', 'أقوى المجالات', 'أضعف المجالات', 'المجالات المتراجعة'];
+  const rows = analytics.impact.comparisons.map((comparison) => [
+    comparison.record?.householdHead,
+    comparison.record?.country,
+    `${comparison.improvement_score}%`,
+    comparison.success_level,
+    comparison.insights?.bestFields?.join('، '),
+    comparison.insights?.weakFields?.join('، '),
+    comparison.insights?.decliningFields?.join('، ')
+  ]);
+  downloadCsv('نتائج-تحليل-الأثر.csv', [headers, ...rows]);
+}
+
+function downloadCsv(fileName, rows) {
+  const csv = rows.map((row) => row.map((cell) => `"${String(cell || '').replaceAll('"', '""')}"`).join(',')).join('\n');
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = fileName;
   link.click();
   URL.revokeObjectURL(link.href);
 }
@@ -834,6 +1532,67 @@ function printFamilyReport(record) {
   `);
   report.document.close();
   report.print();
+}
+
+function printFamilyImpactReport(record) {
+  if (!record.comparisonResult) return;
+  const comparison = record.comparisonResult;
+  const rows = [
+    ['اسم رب الأسرة', record.householdHead],
+    ['البلد', record.country],
+    ['نسبة التحسن العامة', `${comparison.improvement_score}%`],
+    ['تصنيف الحالة', comparison.success_level],
+    ['ملاحظات المشرف', record.supervisorImpression],
+    ['أقوى المجالات', comparison.insights?.bestFields?.join('، ')],
+    ['أضعف المجالات', comparison.insights?.weakFields?.join('، ')],
+    ['المجالات المتراجعة', comparison.insights?.decliningFields?.join('، ')]
+  ];
+  printRows('تقرير أثر الأسرة', rows, comparison.fieldComparisons);
+}
+
+function printProjectImpactReport(analytics) {
+  const rows = [
+    ['عدد الأسر المرتبطة ببيانات Baseline', analytics.impact.linkedCount],
+    ['متوسط التحسن العام', `${analytics.impact.averageImprovement}%`],
+    ['أعلى بلد في التحسن', analytics.impact.bestCountry],
+    ['أقل بلد في التحسن', analytics.impact.weakestCountry],
+    ['عدد الأسر المتعثرة', analytics.impact.strugglingCount],
+    ['عدد الأسر الناجحة', analytics.impact.successCount],
+    ['التوصيات', analytics.impact.smartInsights.join(' ')]
+  ];
+  printRows('تقرير المشروع العام', rows);
+}
+
+function printRows(title, rows, comparisons = []) {
+  const report = window.open('', '_blank');
+  const comparisonRows = comparisons.length
+    ? `<h2>مقارنة المجالات</h2><table>${comparisons.map((item) => `<tr><th>${item.field}</th><td>قبل: ${formatScore(item.before)} - حاليًا: ${formatScore(item.after)} - التغير: ${item.improvementPercent}%</td></tr>`).join('')}</table>`
+    : '';
+  report.document.write(`
+    <html lang="ar" dir="rtl">
+      <head>
+        <title>${title}</title>
+        <style>
+          body{font-family:Arial,Tahoma,sans-serif;direction:rtl;padding:24px;color:#17202a}
+          h1{font-size:24px} h2{font-size:18px;margin-top:24px}
+          table{width:100%;border-collapse:collapse;margin-top:20px}
+          td,th{border:1px solid #ccd3dd;padding:12px;text-align:right;vertical-align:top}
+          th{background:#f1f4f8;width:220px}
+        </style>
+      </head>
+      <body>
+        <h1>${title}</h1>
+        <table>${rows.map(([label, value]) => `<tr><th>${label}</th><td>${value || 'غير مسجل'}</td></tr>`).join('')}</table>
+        ${comparisonRows}
+      </body>
+    </html>
+  `);
+  report.document.close();
+  report.print();
+}
+
+function formatScore(value) {
+  return value === undefined ? 'غير مسجل' : Number(value).toFixed(2);
 }
 
 export default App;
