@@ -37,11 +37,25 @@ const scoreMap = {
 
 const scoreLabels = Object.keys(scoreMap);
 const graduationStatuses = ['تخرج ناجح', 'على الطريق', 'لم ينجح'];
+const countryOptions = [
+  'الجارحي',
+  'هور',
+  'السنبلاوين',
+  'عزبة شاهين',
+  'ابو شحاتة',
+  'كوم المحرص',
+  'بني عبيد',
+  'منتوت',
+  'الابعدية',
+  'الحواصلية',
+  'ابوقرقاص'
+];
 
 const emptyRecord = {
   visitDate: new Date().toISOString().slice(0, 10),
   researcherName: '',
   householdHead: '',
+  country: '',
   goalsAchievement: '',
   changeExamples: '',
   previousRedIndicators: '',
@@ -191,6 +205,11 @@ function EvaluationForm({ initialRecord, onSave, onCancel }) {
 
   function submit(event) {
     event.preventDefault();
+    if (!record.country) {
+      window.alert('يرجى اختيار البلد قبل حفظ الاستمارة.');
+      setStep(0);
+      return;
+    }
     onSave(record);
   }
 
@@ -228,6 +247,7 @@ function EvaluationForm({ initialRecord, onSave, onCancel }) {
             <Input label="تاريخ الزيارة" type="date" value={record.visitDate} onChange={(value) => update('visitDate', value)} required />
             <Input label="اسم الباحث" value={record.researcherName} onChange={(value) => update('researcherName', value)} placeholder="اكتب اسم الباحث" required />
             <Input label="اسم رب الأسرة" value={record.householdHead} onChange={(value) => update('householdHead', value)} placeholder="اكتب اسم رب الأسرة" required />
+            <Select label="البلد" value={record.country} options={countryOptions} emptyLabel="اختر البلد" onChange={(value) => update('country', value)} required />
           </div>
         </section>
       )}
@@ -331,7 +351,7 @@ function EvaluationForm({ initialRecord, onSave, onCancel }) {
 }
 
 function Dashboard({ records, onOpen, onGoRecords }) {
-  const [filters, setFilters] = useState({ researcher: '', fromDate: '', toDate: '', graduation: '' });
+  const [filters, setFilters] = useState({ researcher: '', country: '', fromDate: '', toDate: '', graduation: '' });
   const filtered = useFilteredRecords(records, filters);
   const analytics = useAnalytics(filtered);
   const allResearchers = [...new Set(records.map((record) => record.researcherName).filter(Boolean))];
@@ -348,6 +368,7 @@ function Dashboard({ records, onOpen, onGoRecords }) {
         </div>
         <div className="filters">
           <Select label="الباحث" value={filters.researcher} options={allResearchers} emptyLabel="كل الباحثين" onChange={(value) => setFilters({ ...filters, researcher: value })} />
+          <Select label="البلد" value={filters.country} options={countryOptions} emptyLabel="كل البلدان" onChange={(value) => setFilters({ ...filters, country: value })} />
           <Input label="من تاريخ" type="date" value={filters.fromDate} onChange={(value) => setFilters({ ...filters, fromDate: value })} />
           <Input label="إلى تاريخ" type="date" value={filters.toDate} onChange={(value) => setFilters({ ...filters, toDate: value })} />
           <Select label="حالة التخرج" value={filters.graduation} options={graduationStatuses} emptyLabel="كل الحالات" onChange={(value) => setFilters({ ...filters, graduation: value })} />
@@ -370,6 +391,14 @@ function Dashboard({ records, onOpen, onGoRecords }) {
         <div className="card">
           <h3>متوسط التحسن لكل مجال</h3>
           <BarChart data={analytics.fieldAverages} />
+        </div>
+        <div className="card">
+          <h3>مقارنة التحسن بين البلدان</h3>
+          <CountryComparisonChart data={analytics.countryStats} />
+        </div>
+        <div className="card">
+          <h3>إحصائيات حسب البلد</h3>
+          <CountryStatsTable data={analytics.countryStats} />
         </div>
       </section>
 
@@ -396,7 +425,7 @@ function Dashboard({ records, onOpen, onGoRecords }) {
 function RecordsView({ records, onNew, onEdit, onDelete, onOpen }) {
   const [query, setQuery] = useState('');
   const visibleRecords = records.filter((record) =>
-    [record.householdHead, record.researcherName, record.graduationStatus].join(' ').includes(query)
+    [record.householdHead, record.researcherName, record.country, record.graduationStatus].join(' ').includes(query)
   );
 
   return (
@@ -413,7 +442,7 @@ function RecordsView({ records, onNew, onEdit, onDelete, onOpen }) {
       </div>
       <label className="search-box">
         <Search size={20} />
-        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ابحث باسم الأسرة أو الباحث أو حالة التخرج" />
+        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ابحث باسم الأسرة أو الباحث أو البلد أو حالة التخرج" />
       </label>
       <div className="table-wrap">
         <table>
@@ -421,6 +450,7 @@ function RecordsView({ records, onNew, onEdit, onDelete, onOpen }) {
             <tr>
               <th>اسم رب الأسرة</th>
               <th>الباحث</th>
+              <th>البلد</th>
               <th>تاريخ الزيارة</th>
               <th>حالة التخرج</th>
               <th>متوسط الأسرة</th>
@@ -432,6 +462,7 @@ function RecordsView({ records, onNew, onEdit, onDelete, onOpen }) {
               <tr key={record.id}>
                 <td>{record.householdHead || 'غير مسجل'}</td>
                 <td>{record.researcherName || 'غير مسجل'}</td>
+                <td>{record.country || 'غير مسجل'}</td>
                 <td>{formatDate(record.visitDate)}</td>
                 <td><span className="status-pill">{record.graduationStatus || 'غير محدد'}</span></td>
                 <td>{familyAverage(record).toFixed(2)}</td>
@@ -478,6 +509,7 @@ function RecordDetails({ record, onClose, onEdit, onDelete }) {
         <DetailSection title="البيانات الأساسية" rows={[
           ['تاريخ الزيارة', formatDate(record.visitDate)],
           ['اسم الباحث', record.researcherName],
+          ['البلد', record.country],
           ['حالة التخرج', record.graduationStatus],
           ['متوسط الأسرة', familyAverage(record).toFixed(2)]
         ]} />
@@ -518,11 +550,11 @@ function Textarea({ label, value, onChange, placeholder = '' }) {
   );
 }
 
-function Select({ label, value, options, emptyLabel, onChange }) {
+function Select({ label, value, options, emptyLabel, onChange, required = false }) {
   return (
     <label className="field">
-      <span>{label}</span>
-      <select value={value} onChange={(event) => onChange(event.target.value)}>
+      <span>{label}{required && <b> *</b>}</span>
+      <select value={value || ''} required={required} onChange={(event) => onChange(event.target.value)}>
         <option value="">{emptyLabel}</option>
         {options.map((option) => <option key={option} value={option}>{option}</option>)}
       </select>
@@ -644,13 +676,52 @@ function BarChart({ data }) {
   );
 }
 
+function CountryComparisonChart({ data }) {
+  const visibleData = data.filter((item) => item.count > 0);
+  if (!visibleData.length) {
+    return <p className="muted">لا توجد بيانات كافية للمقارنة.</p>;
+  }
+
+  return (
+    <div className="bar-chart country-chart">
+      {visibleData.map((item) => (
+        <div className="bar-row" key={item.country}>
+          <span>{item.country}</span>
+          <div><i style={{ width: `${(item.average / 3) * 100}%` }} /></div>
+          <b>{item.average.toFixed(2)}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function CountryStatsTable({ data }) {
+  const visibleData = data.filter((item) => item.count > 0);
+  if (!visibleData.length) {
+    return <p className="muted">لا توجد حالات محفوظة حسب البلد حتى الآن.</p>;
+  }
+
+  return (
+    <div className="country-stats">
+      {visibleData.map((item) => (
+        <div key={item.country}>
+          <span>{item.country}</span>
+          <strong>{item.count}</strong>
+          <em>{item.successRate}% تخرج ناجح</em>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function useFilteredRecords(records, filters) {
   return useMemo(() => records.filter((record) => {
     const afterFrom = !filters.fromDate || record.visitDate >= filters.fromDate;
     const beforeTo = !filters.toDate || record.visitDate <= filters.toDate;
     const sameResearcher = !filters.researcher || record.researcherName === filters.researcher;
+    const sameCountry = !filters.country || record.country === filters.country;
     const sameGraduation = !filters.graduation || record.graduationStatus === filters.graduation;
-    return afterFrom && beforeTo && sameResearcher && sameGraduation;
+    return afterFrom && beforeTo && sameResearcher && sameCountry && sameGraduation;
   }), [records, filters]);
 }
 
@@ -669,6 +740,20 @@ function useAnalytics(records) {
     });
 
     const orderedFields = [...fieldAverages].sort((a, b) => b.value - a.value);
+    const countryStats = countryOptions.map((country) => {
+      const countryRecords = records.filter((record) => record.country === country);
+      const countrySuccessful = countryRecords.filter((record) => record.graduationStatus === 'تخرج ناجح').length;
+      const countryAverages = countryRecords.map((record) => familyAverage(record));
+      const average = countryAverages.length
+        ? countryAverages.reduce((sum, value) => sum + value, 0) / countryAverages.length
+        : 0;
+      return {
+        country,
+        count: countryRecords.length,
+        successRate: countryRecords.length ? Math.round((countrySuccessful / countryRecords.length) * 100) : 0,
+        average
+      };
+    });
     const needsSupport = familiesAverage.filter((item) => item.average < 1.5 || item.record.graduationStatus === 'لم ينجح').sort((a, b) => a.average - b.average).map((item) => item.record);
     const successFamilies = familiesAverage.filter((item) => item.average >= 2.5 || item.record.graduationStatus === 'تخرج ناجح').sort((a, b) => b.average - a.average).map((item) => item.record);
 
@@ -680,6 +765,7 @@ function useAnalytics(records) {
       projectAverage,
       graduationDistribution: graduationStatuses.map((status) => ({ label: status, value: records.filter((record) => record.graduationStatus === status).length })),
       fieldAverages,
+      countryStats,
       bestFields: orderedFields.slice(0, 3),
       weakFields: orderedFields.slice(-3).reverse(),
       needsSupport,
@@ -699,10 +785,11 @@ function formatDate(value) {
 }
 
 function exportToExcel(records) {
-  const headers = ['اسم رب الأسرة', 'اسم الباحث', 'تاريخ الزيارة', 'حالة التخرج', 'متوسط الأسرة', ...improvementFields];
+  const headers = ['اسم رب الأسرة', 'اسم الباحث', 'البلد', 'تاريخ الزيارة', 'حالة التخرج', 'متوسط الأسرة', ...improvementFields];
   const rows = records.map((record) => [
     record.householdHead,
     record.researcherName,
+    record.country,
     record.visitDate,
     record.graduationStatus,
     familyAverage(record).toFixed(2),
@@ -721,6 +808,7 @@ function printFamilyReport(record) {
   const rows = [
     ['اسم رب الأسرة', record.householdHead],
     ['اسم الباحث', record.researcherName],
+    ['البلد', record.country],
     ['تاريخ الزيارة', formatDate(record.visitDate)],
     ['حالة التخرج', record.graduationStatus],
     ['متوسط الأسرة', familyAverage(record).toFixed(2)],
